@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>轻读 · 本地 TXT 有声阅读器</title>
+<style>
+/* ================= 主题变量 ================= */
+:root{
+  --serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", "SimSun", serif;
+  --sans: "Noto Sans SC", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --player-h: 78px;
+}
+body[data-theme="paper"]{
+  --bg:#f3efe4; --panel:#fbf8f0; --paper:#f8f4e9; --text:#2f2b23; --muted:#8d8574;
+  --line:#e2dac8; --accent:#a9693f; --accent-soft:#eddcc8; --hl:#f6dca2; --shadow:0 8px 30px rgba(80,64,40,.12);
+}
+body[data-theme="light"]{
+  --bg:#f4f6f8; --panel:#ffffff; --paper:#ffffff; --text:#20242b; --muted:#8a919c;
+  --line:#e6e9ee; --accent:#2f6feb; --accent-soft:#e3edff; --hl:#cfe2ff; --shadow:0 8px 30px rgba(20,40,80,.10);
+}
+body[data-theme="dark"]{
+  --bg:#14161a; --panel:#1b1e24; --paper:#191c21; --text:#d7dbe2; --muted:#7d858f;
+  --line:#2a2f38; --accent:#c98f5f; --accent-soft:#33291f; --hl:#4a3b23; --shadow:0 10px 34px rgba(0,0,0,.45);
+}
+
+*{box-sizing:border-box;}
+html,body{height:100%;margin:0;}
+body{
+  background:var(--bg); color:var(--text);
+  font-family:var(--sans);
+  -webkit-font-smoothing:antialiased;
+  overflow:hidden;
+  transition:background .25s ease,color .25s ease;
+}
+button{font-family:inherit;color:inherit;background:none;border:none;cursor:pointer;}
+select{font-family:inherit;}
+
+/* ================= 布局 ================= */
+#app{display:flex;flex-direction:column;height:100vh;height:100dvh;}
+
+.topbar{
+  position:sticky;top:0;z-index:30;
+  display:flex;align-items:center;gap:10px;
+  height:56px;padding:0 14px;
+  background:var(--panel);
+  border-bottom:1px solid var(--line);
+  flex:0 0 auto;
+}
+.icon-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;border-radius:10px;
+  color:var(--text);font-size:15px;line-height:1;
+  transition:background .18s;
+}
+.icon-btn:hover{background:var(--accent-soft);}
+.book-meta{min-width:0;display:flex;flex-direction:column;gap:2px;}
+.book-name{
+  font-size:14px;font-weight:700;letter-spacing:.2px;
+  max-width:38vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.book-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.spacer{flex:1;}
+
+.body-wrap{flex:1;display:flex;min-height:0;position:relative;}
+
+/* ---------- 书架 ---------- */
+.shelf{
+  width:272px;flex:0 0 272px;
+  display:flex;flex-direction:column;
+  background:var(--panel);
+  border-right:1px solid var(--line);
+  min-height:0;
+}
+.shelf-head{display:flex;align-items:center;gap:8px;padding:14px 14px 10px;}
+.shelf-title{font-size:13px;font-weight:700;letter-spacing:1px;color:var(--muted);flex:1;}
+.upload-btn{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:7px 12px;border-radius:9px;
+  background:var(--accent);color:#fff;
+  font-size:12.5px;font-weight:600;
+  transition:transform .15s, filter .15s;
+}
+.upload-btn:hover{filter:brightness(1.06);transform:translateY(-1px);}
+.shelf-list{flex:1;overflow:auto;padding:4px 10px 16px;}
+.bk{
+  position:relative;display:flex;align-items:center;gap:8px;
+  padding:10px 11px;border-radius:11px;cursor:pointer;
+  transition:background .16s;
+}
+.bk:hover{background:var(--accent-soft);}
+.bk.active{background:var(--accent-soft);}
+.bk.active::before{
+  content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;
+  border-radius:3px;background:var(--accent);
+}
+.bk-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px;}
+.bk-name{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.bk-sub{font-size:11px;color:var(--muted);}
+.bk-del{
+  width:22px;height:22px;border-radius:6px;flex:0 0 auto;
+  color:var(--muted);font-size:15px;line-height:1;opacity:0;transition:.15s;
+}
+.bk:hover .bk-del{opacity:1;}
+.bk-del:hover{background:var(--line);color:var(--text);}
+.shelf-foot{
+  padding:10px 14px;border-top:1px solid var(--line);
+  font-size:11px;color:var(--muted);line-height:1.6;
+}
+
+/* ---------- 阅读区 ---------- */
+.reader{
+  flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;
+  position:relative; scroll-behavior:smooth;
+}
+.reader::-webkit-scrollbar{width:8px;}
+.reader::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px;}
+
+.chapter-bar{
+  position:sticky;top:0;z-index:15;
+  display:flex;align-items:center;gap:8px;
+  padding:9px 18px;
+  background:var(--bg);
+  border-bottom:1px solid var(--line);
+}
+.ch-btn{
+  padding:5px 10px;border-radius:8px;font-size:12px;color:var(--muted);
+  border:1px solid var(--line);transition:.15s;white-space:nowrap;
+}
+.ch-btn:hover:not(:disabled){color:var(--text);border-color:var(--accent);}
+.ch-btn:disabled{opacity:.4;cursor:not-allowed;}
+.ch-select{
+  flex:1;min-width:0;max-width:360px;
+  padding:5px 8px;border-radius:8px;font-size:12.5px;
+  background:transparent;color:var(--text);
+  border:1px solid var(--line);outline:none;
+}
+.ch-select option{background:var(--panel);color:var(--text);}
+
+.page{
+  max-width:760px;margin:0 auto;
+  padding:36px 30px calc(var(--player-h) + 90px);
+  background:var(--paper);
+  min-height:100%;
+}
+@media (min-width:1100px){
+  .page{box-shadow:var(--shadow);border-radius:2px;margin-top:18px;margin-bottom:18px;min-height:auto;}
+}
+.ch-title{
+  font-family:var(--serif);
+  font-size:22px;font-weight:700;letter-spacing:.5px;
+  margin:6px 0 30px;padding-bottom:14px;
+  border-bottom:1px solid var(--line);
+  text-align:center;
+}
+.page p{
+  font-family:var(--serif);
+  font-size:var(--fs,18px);
+  line-height:var(--lh,1.9);
+  text-indent:2em;
+  margin:0 0 .9em;
+  letter-spacing:var(--ls,.03em);
+  text-align:justify;
+  word-break:break-word;
+}
+.ck{cursor:pointer;border-radius:3px;transition:background .2s;}
+.ck:active{background:var(--accent-soft);}
+.ck.hl{background:var(--hl);box-shadow:0 0 0 2px var(--hl);}
+
+/* ---------- 空状态 ---------- */
+.empty{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:16px;min-height:60vh;text-align:center;padding:40px 24px;
+}
+.empty-ico{font-size:44px;opacity:.5;}
+.empty-h{font-family:var(--serif);font-size:19px;font-weight:700;}
+.empty-p{font-size:13px;color:var(--muted);line-height:1.9;max-width:400px;}
+.drop{
+  border:1.5px dashed var(--line);border-radius:16px;
+  padding:26px 34px;font-size:13px;color:var(--muted);
+  transition:.2s;
+}
+.drop.over{border-color:var(--accent);background:var(--accent-soft);color:var(--text);}
+.tips{margin-top:6px;font-size:11.5px;color:var(--muted);line-height:1.9;}
+
+/* ---------- 播放条 ---------- */
+.player{
+  flex:0 0 auto;height:var(--player-h);
+  display:flex;align-items:center;gap:14px;
+  padding:0 18px;
+  background:var(--panel);
+  border-top:1px solid var(--line);
+  z-index:25;
+}
+.pl-main{display:flex;align-items:center;gap:6px;}
+.pl-btn{
+  width:38px;height:38px;border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center;
+  font-size:14px;color:var(--muted);transition:.16s;
+}
+.pl-btn:hover{background:var(--accent-soft);color:var(--text);}
+.pl-btn.primary{
+  width:46px;height:46px;font-size:17px;
+  background:var(--accent);color:#fff;
+}
+.pl-btn.primary:hover{filter:brightness(1.07);color:#fff;}
+.pl-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;}
+.pl-line{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted);}
+.pl-bar{height:3px;border-radius:3px;background:var(--line);overflow:hidden;}
+.pl-bar>i{display:block;height:100%;width:0;background:var(--accent);border-radius:3px;transition:width .3s;}
+.pl-ctrls{display:flex;align-items:center;gap:8px;}
+.pl-ctrls select{
+  max-width:130px;padding:5px 6px;border-radius:8px;font-size:11.5px;
+  background:transparent;color:var(--muted);border:1px solid var(--line);outline:none;
+}
+
+/* ---------- 设置面板 ---------- */
+.panel{
+  position:absolute;right:14px;top:64px;z-index:60;
+  width:262px;padding:16px;
+  background:var(--panel);border:1px solid var(--line);
+  border-radius:14px;box-shadow:var(--shadow);
+  display:none;
+}
+.panel.open{display:block;animation:pop .16s ease;}
+@keyframes pop{from{opacity:0;transform:translateY(-6px);}to{opacity:1;transform:none;}}
+.panel h4{margin:0 0 10px;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.6px;}
+.row{display:flex;align-items:center;gap:8px;margin-bottom:14px;}
+.row:last-child{margin-bottom:0;}
+.row-label{font-size:12.5px;flex:0 0 56px;color:var(--muted);}
+.swatch{flex:1;display:flex;gap:6px;}
+.sw{
+  flex:1;padding:6px 0;border-radius:8px;font-size:11.5px;
+  border:1px solid var(--line);color:var(--muted);text-align:center;transition:.15s;
+}
+.sw.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);font-weight:600;}
+.stepper{display:flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:8px;padding:2px;}
+.stepper button{width:26px;height:24px;border-radius:6px;font-size:13px;color:var(--muted);}
+.stepper button:hover{background:var(--accent-soft);color:var(--text);}
+.stepper span{flex:1;text-align:center;font-size:12px;}
+
+/* ---------- 开关 ---------- */
+.switch{
+  width:40px;height:22px;border-radius:12px;flex:0 0 auto;
+  background:var(--line);position:relative;transition:background .2s;
+}
+.switch::after{
+  content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;
+  border-radius:50%;background:#fff;transition:transform .2s;
+  box-shadow:0 1px 3px rgba(0,0,0,.22);
+}
+.switch.on{background:var(--accent);}
+.switch.on::after{transform:translateX(18px);}
+.row-label.wide{flex:1;font-size:12.5px;color:var(--text);}
+.hint{font-size:11px;line-height:1.75;color:var(--muted);}
+
+/* ---------- 提示 ---------- */
+.toast{
+  position:fixed;left:50%;bottom:calc(var(--player-h) + 22px);transform:translate(-50%,14px);
+  z-index:200;padding:9px 18px;border-radius:10px;
+  background:var(--text);color:var(--bg);font-size:12.5px;
+  opacity:0;pointer-events:none;transition:.24s;white-space:nowrap;
+  max-width:80vw;overflow:hidden;text-overflow:ellipsis;
+}
+.toast.show{opacity:1;transform:translate(-50%,0);}
+
+/* ---------- 响应式 ---------- */
+.shelf-mask{display:none;}
+@media (max-width:860px){
+  .shelf{
+    position:absolute;left:0;top:0;bottom:0;z-index:50;
+    transform:translateX(-100%);transition:transform .24s ease;
+    box-shadow:var(--shadow);
+  }
+  .shelf.open{transform:none;}
+  .shelf-mask{position:absolute;inset:0;background:rgba(0,0,0,.35);z-index:45;display:none;}
+  .shelf-mask.open{display:block;}
+  .page{padding:24px 18px calc(var(--player-h) + 70px);}
+  .ch-title{font-size:19px;margin-bottom:22px;}
+  .player{gap:8px;padding:0 10px;}
+  .pl-ctrls{display:none;}
+  .book-name{max-width:42vw;}
+}
+</style>
+</head>
+<body data-theme="paper">
+<div id="app">
+  <header class="topbar">
+    <button class="icon-btn" id="btnShelf" title="书架">☰</button>
+    <div class="book-meta">
+      <div class="book-name" id="bookName">轻读</div>
+      <div class="book-sub" id="bookSub">本地 TXT · 有声阅读</div>
+    </div>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="btnTheme" title="切换主题">◐</button>
+    <button class="icon-btn" id="btnSetting" title="排版设置">Aa</button>
+  </header>
+
+  <div class="body-wrap">
+    <div class="shelf-mask" id="shelfMask"></div>
+
+    <aside class="shelf" id="shelf">
+      <div class="shelf-head">
+        <span class="shelf-title">我的书架</span>
+        <button class="upload-btn" id="btnUpload">＋ 导入 TXT</button>
+      </div>
+      <div class="shelf-list" id="shelfList"></div>
+      <div class="shelf-foot">文件只保存在本机浏览器（IndexedDB），不会上传到任何服务器。</div>
+    </aside>
+
+    <main class="reader" id="reader">
+      <div class="chapter-bar" id="chapterBar" style="display:none">
+        <button class="ch-btn" id="btnPrevCh">‹ 上一章</button>
+        <select class="ch-select" id="chapterSelect"></select>
+        <button class="ch-btn" id="btnNextCh">下一章 ›</button>
+      </div>
+      <div class="page" id="page"></div>
+    </main>
+
+    <div class="panel" id="settingPanel">
+      <h4>主题</h4>
+      <div class="row">
+        <div class="swatch" id="themeSwatch">
+          <button class="sw on" data-theme="paper">纸黄</button>
+          <button class="sw" data-theme="light">简约</button>
+          <button class="sw" data-theme="dark">夜间</button>
+        </div>
+      </div>
+      <h4>正文字号</h4>
+      <div class="row">
+        <div class="stepper"><button id="fsMinus">－</button><span id="fsVal">18</span><button id="fsPlus">＋</button></div>
+      </div>
+      <h4>行间距</h4>
+      <div class="row">
+        <div class="stepper"><button id="lhMinus">－</button><span id="lhVal">1.9</span><button id="lhPlus">＋</button></div>
+      </div>
+      <h4>字体</h4>
+      <div class="row">
+        <div class="swatch" id="fontSwatch">
+          <button class="sw on" data-font="serif">宋体</button>
+          <button class="sw" data-font="sans">黑体</button>
+        </div>
+      </div>
+      <h4>朗读</h4>
+      <div class="row" style="margin-bottom:8px">
+        <span class="hint" id="voiceHint"></span>
+      </div>
+      <div class="row">
+        <span class="row-label wide">读完自动续读下一章</span>
+        <button class="switch on" id="autoNextSw" title="本章读完是否自动接着读下一章"></button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="player" id="player">
+    <div class="pl-main">
+      <button class="pl-btn" id="btnPrev" title="上一句">⏮</button>
+      <button class="pl-btn primary" id="btnPlay" title="播放 / 暂停">▶</button>
+      <button class="pl-btn" id="btnNext" title="下一句">⏭</button>
+    </div>
+    <div class="pl-info">
+      <div class="pl-line"><span id="plText">选择一本书，点播放即可听书</span></div>
+      <div class="pl-bar"><i id="plBar"></i></div>
+    </div>
+    <div class="pl-ctrls">
+      <select id="voiceSelect" title="音色"></select>
+      <select id="rateSelect" title="语速">
+        <option value="0.6">0.6×</option><option value="0.8">0.8×</option>
+        <option value="1" selected>1.0×</option><option value="1.2">1.2×</option>
+        <option value="1.5">1.5×</option><option value="1.8">1.8×</option><option value="2">2.0×</option>
+      </select>
+    </div>
+  </footer>
+</div>
+
+<input type="file" id="fileInput" accept=".txt,text/plain" multiple style="display:none">
+<div class="toast" id="toast"></div>
+
+<script>
+/* 轻读 · 纯前端 TXT 有声阅读器
+   数据：IndexedDB 本地存储    朗读：Web Speech API */
+(function () {
+  "use strict";
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
+
+  /* ---------------- 状态 ---------------- */
+  const state = {
+    books: [], currentId: null, chapters: [], chapterIndex: 0,
+    chunks: [], chunkIndex: 0, speaking: false, paused: false,
+    settings: {
+      fontSize: 18, lineHeight: 1.9, theme: "paper", font: "serif",
+      rate: 1, voiceURI: "", autoNext: true
+    }
+  };
+  const synth = window.speechSynthesis;
+  const ttsSupported = "speechSynthesis" in window;
+  let voices = [];
+
+  /* ---------------- IndexedDB ---------------- */
+  const DB_NAME = "qingdu_reader", DB_VER = 1, STORE = "books";
+  let dbPromise = null;
+
+  function openDB() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VER);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return dbPromise;
+  }
+  async function dbGetAll() {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const r = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
+      r.onsuccess = () => resolve(r.result || []);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  async function dbPut(book) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(book);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  async function dbDel(id) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  /* ---------------- 工具 ---------------- */
+  function toast(msg) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove("show"), 2000);
+  }
+  function fmtWords(n) {
+    if (n < 10000) return n + " 字";
+    return (n / 10000).toFixed(1) + " 万字";
+  }
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  /* ---------------- 编码识别 ---------------- */
+  function decodeBuffer(buffer) {
+    const u8 = new Uint8Array(buffer);
+    if (u8.length >= 3 && u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf)
+      return new TextDecoder("utf-8").decode(buffer.slice(3));
+    if (u8.length >= 2 && u8[0] === 0xff && u8[1] === 0xfe)
+      return new TextDecoder("utf-16le").decode(buffer.slice(2));
+    if (u8.length >= 2 && u8[0] === 0xfe && u8[1] === 0xff)
+      return new TextDecoder("utf-16be").decode(buffer.slice(2));
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(buffer); }
+    catch (e) {
+      try { return new TextDecoder("gbk").decode(buffer); }
+      catch (e2) { return new TextDecoder("utf-8").decode(buffer); }
+    }
+  }
+
+  /* ---------------- 章节切分 ---------------- */
+  const CHAPTER_RE = /^(?:第\s*[0-9０-９零一二三四五六七八九十百千两]+\s*[章节回卷集部篇话幕折]|序章|楔子|引子|序言|前言|后记|尾声|终章|大结局|番外)/;
+
+  function splitChapters(text) {
+    const marks = [];
+    const lines = text.split("\n");
+    let offset = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const lineStart = offset;
+      offset += line.length + 1;
+      const t = line.trim();
+      if (t && t.length <= 32 && CHAPTER_RE.test(t)) marks.push({ title: t, start: offset, lineStart: lineStart });
+    }
+    const chapters = [];
+    if (!marks.length) {
+      const size = 8000, total = text.length;
+      if (!total) return [];
+      let i = 0, n = 1;
+      while (i < total) {
+        let end = Math.min(i + size, total);
+        if (end < total) {
+          const nl = text.indexOf("\n", end);
+          if (nl !== -1 && nl - end < 800) end = nl + 1;
+        }
+        chapters.push({ title: "第 " + n + " 部分", start: i, end: end });
+        i = end; n++;
+      }
+      return chapters;
+    }
+    if (marks[0].lineStart > 0) {
+      const head = text.slice(0, marks[0].lineStart).trim();
+      if (head) chapters.push({ title: "开篇", start: 0, end: marks[0].lineStart });
+    }
+    marks.forEach((mk, i) => {
+      chapters.push({
+        title: mk.title, start: mk.start,
+        end: i + 1 < marks.length ? marks[i + 1].lineStart : text.length
+      });
+    });
+    return chapters;
+  }
+
+  /* ---------------- 句子切分（用于朗读） ---------------- */
+  function splitChunks(str, maxLen) {
+    maxLen = maxLen || 96;
+    const out = []; let buf = "";
+    const STRONG = "。！？!?…", WEAK = "，,、；;：:";
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i]; buf += ch;
+      if (STRONG.indexOf(ch) > -1) {
+        while (i + 1 < str.length && "”’」』）)】".indexOf(str[i + 1]) > -1) buf += str[++i];
+        if (buf.length >= 30) { out.push(buf); buf = ""; }
+      } else if (WEAK.indexOf(ch) > -1 && buf.length >= 64) {
+        out.push(buf); buf = "";
+      } else if (buf.length >= maxLen) {
+        out.push(buf); buf = "";
+      }
+    }
+    if (buf) out.push(buf);
+    const res = [];
+    out.map(s => s.trim()).filter(Boolean).forEach(s => {
+      const last = res.length ? res[res.length - 1] : "";
+      if (res.length && s.length < 18 && last.length + s.length <= 96) res[res.length - 1] = last + s;
+      else res.push(s);
+    });
+    return res;
+  }
+
+  function trailPause(text) {
+    const t = (text || "").trim();
+    if (/[。]$/.test(t)) return 330;
+    if (/[！？!?…]$/.test(t)) return 420;
+    if (/[；;：:]$/.test(t)) return 240;
+    if (/[，,、]$/.test(t)) return 170;
+    return 110;
+  }
+
+  /* ---------------- 设置 ---------------- */
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem("qingdu.settings");
+      if (raw) Object.assign(state.settings, JSON.parse(raw));
+    } catch (e) {}
+    applySettings();
+  }
+  function saveSettings() {
+    try { localStorage.setItem("qingdu.settings", JSON.stringify(state.settings)); } catch (e) {}
+  }
+  function applySettings() {
+    const s = state.settings;
+    document.body.dataset.theme = s.theme;
+    const page = $("#page");
+    page.style.setProperty("--fs", s.fontSize + "px");
+    page.style.setProperty("--lh", s.lineHeight);
+    page.style.fontFamily = s.font === "sans" ? "var(--sans)" : "var(--serif)";
+    $$("#themeSwatch .sw").forEach(b => b.classList.toggle("on", b.dataset.theme === s.theme));
+    $$("#fontSwatch .sw").forEach(b => b.classList.toggle("on", b.dataset.font === s.font));
+    $("#fsVal").textContent = s.fontSize;
+    $("#lhVal").textContent = s.lineHeight.toFixed(1);
+    $("#rateSelect").value = String(s.rate);
+    const sw = $("#autoNextSw");
+    if (sw) sw.classList.toggle("on", s.autoNext !== false);
+  }
+
+  /* ---------------- 书架渲染 ---------------- */
+  function currentBook() { return state.books.find(b => b.id === state.currentId) || null; }
+
+  function renderShelf() {
+    const list = $("#shelfList");
+    if (!state.books.length) {
+      list.innerHTML = '<div style="padding:24px 10px;font-size:12.5px;color:var(--muted);line-height:1.9">书架还空着，点上方「导入 TXT」添加你的第一本书。</div>';
+      return;
+    }
+    list.innerHTML = state.books
+      .slice().sort((a, b) => (b.lastReadAt || b.addedAt || 0) - (a.lastReadAt || a.addedAt || 0))
+      .map(b => {
+        const pct = Math.round((b.progress && b.progress.pct ? b.progress.pct : 0) * 100);
+        return `<div class="bk${b.id === state.currentId ? " active" : ""}" data-id="${b.id}">
+          <div class="bk-main">
+            <span class="bk-name">${escapeHtml(b.name)}</span>
+            <span class="bk-sub">${fmtWords(b.length)}${pct ? " · 已读 " + pct + "%" : ""}</span>
+          </div>
+          <button class="bk-del" data-del="${b.id}" title="移出书架">×</button>
+        </div>`;
+      }).join("");
+  }
+
+  /* ---------------- 阅读区渲染 ---------------- */
+  function renderEmpty() {
+    $("#chapterBar").style.display = "none";
+    $("#bookName").textContent = "轻读";
+    $("#bookSub").textContent = "本地 TXT · 有声阅读";
+    $("#page").innerHTML = `
+      <div class="empty">
+        <div class="empty-ico">📖</div>
+        <div class="empty-h">把 TXT 拖进来，就能听书了</div>
+        <div class="empty-p">纯本地运行：文件只存在你这台设备的浏览器里，不会上传。支持自动识别章节、断点续听、字号主题调节。</div>
+        <div class="drop" id="dropZone">拖拽 .txt 文件到此处，或点击选择文件</div>
+        <div class="tips">支持 UTF-8 / GBK / UTF-16 编码　·　空格键播放或暂停　·　← → 切换章节</div>
+      </div>`;
+    const dz = $("#dropZone");
+    if (dz) {
+      dz.addEventListener("click", () => $("#fileInput").click());
+      dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
+      dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+      dz.addEventListener("drop", e => {
+        e.preventDefault();
+        dz.classList.remove("over");
+        if (e.dataTransfer.files) handleFiles(e.dataTransfer.files);
+      });
+    }
+    $("#plText").textContent = "选择一本书，点播放即可听书";
+    $("#plBar").style.width = "0%";
+  }
+
+  function renderChapter() {
+    const book = currentBook();
+    if (!book) return;
+    const ch = state.chapters[state.chapterIndex];
+    if (!ch) return;
+    const raw = book.text.slice(ch.start, ch.end);
+    const paragraphs = raw.split("\n").map(s => s.replace(/^[\s　]+/, "").replace(/[\s　]+$/, "")).filter(Boolean);
+
+    state.chunks = [];
+    const frag = document.createDocumentFragment();
+    const h = document.createElement("h2");
+    h.className = "ch-title";
+    h.textContent = ch.title;
+    frag.appendChild(h);
+
+    paragraphs.forEach(pText => {
+      const p = document.createElement("p");
+      const pieces = splitChunks(pText, 110);
+      pieces.forEach(piece => {
+        const idx = state.chunks.length;
+        state.chunks.push(piece);
+        const span = document.createElement("span");
+        span.className = "ck";
+        span.dataset.i = String(idx);
+        span.textContent = piece;
+        p.appendChild(span);
+      });
+      if (!pieces.length) p.textContent = pText;
+      frag.appendChild(p);
+    });
+
+    const page = $("#page");
+    page.innerHTML = "";
+    page.appendChild(frag);
+
+    $("#chapterBar").style.display = "flex";
+    const sel = $("#chapterSelect");
+    sel.innerHTML = state.chapters.map((c, i) =>
+      `<option value="${i}">${i + 1}. ${escapeHtml(c.title)}</option>`).join("");
+    sel.value = String(state.chapterIndex);
+    $("#btnPrevCh").disabled = state.chapterIndex <= 0;
+    $("#btnNextCh").disabled = state.chapterIndex >= state.chapters.length - 1;
+
+    $("#bookName").textContent = book.name;
+    $("#bookSub").textContent = `${state.chapterIndex + 1} / ${state.chapters.length} 章 · ${fmtWords(book.length)}`;
+    updatePlayer();
+  }
+
+  /* ---------------- 打开书籍 / 进度 ---------------- */
+  function openBook(id) {
+    const book = state.books.find(b => b.id === id);
+    if (!book) return;
+    stopSpeaking();
+    state.currentId = id;
+    state.chapters = splitChapters(book.text);
+    state.chunkIndex = 0;
+    const p = book.progress || {};
+    state.chapterIndex = Math.min(Math.max(p.chapterIndex || 0, 0), Math.max(state.chapters.length - 1, 0));
+    renderChapter();
+    renderShelf();
+    const reader = $("#reader");
+    requestAnimationFrame(() => {
+      if (typeof p.ratio === "number" && p.ratio > 0)
+        reader.scrollTop = p.ratio * Math.max(reader.scrollHeight - reader.clientHeight, 0);
+      else reader.scrollTop = 0;
+    });
+    book.lastReadAt = Date.now();
+    dbPut(book).catch(() => {});
+    try { localStorage.setItem("qingdu.last", id); } catch (e) {}
+    closeShelf();
+    updatePlayer();
+  }
+
+  function goChapter(index, keepChunk) {
+    if (index < 0 || index >= state.chapters.length) return;
+    state.chapterIndex = index;
+    if (!keepChunk) state.chunkIndex = 0;
+    renderChapter();
+    $("#reader").scrollTop = 0;
+    saveProgress();
+    if (state.speaking) {
+      playToken++;
+      const token = playToken;
+      state.paused = false;
+      try { synth.cancel(); } catch (e) {}
+      setTimeout(() => { if (state.speaking && token === playToken) speakStep(token); }, 200);
+    }
+  }
+
+  let saveTimer = null;
+  function saveProgress() {
+    const book = currentBook();
+    if (!book) return;
+    const reader = $("#reader");
+    const max = Math.max(reader.scrollHeight - reader.clientHeight, 1);
+    const ratio = Math.min(Math.max(reader.scrollTop / max, 0), 1);
+    const pct = Math.min((state.chapterIndex + ratio) / Math.max(state.chapters.length, 1), 1);
+    book.progress = { chapterIndex: state.chapterIndex, chunkIndex: state.chunkIndex, ratio: ratio, pct: pct };
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { dbPut(book).catch(() => {}); renderShelf(); }, 500);
+  }
+
+  /* ---------------- 导入文件 ---------------- */
+  async function handleFiles(fileList) {
+    const files = Array.prototype.slice.call(fileList).filter(f =>
+      /\.txt$/i.test(f.name) || f.type === "text/plain");
+    if (!files.length) { toast("请选择 .txt 文本文件"); return; }
+    let ok = 0;
+    for (const file of files) {
+      try {
+        const buf = await file.arrayBuffer();
+        let text = decodeBuffer(buf);
+        text = text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+        if (!text.trim()) { toast(`「${file.name}」内容为空，已跳过`); continue; }
+        const book = {
+          id: "b_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          name: file.name.replace(/\.txt$/i, ""),
+          text: text, length: text.length, size: file.size,
+          addedAt: Date.now(), lastReadAt: Date.now(),
+          progress: { chapterIndex: 0, chunkIndex: 0, ratio: 0, pct: 0 }
+        };
+        await dbPut(book);
+        state.books.push(book);
+        ok++;
+        if (ok === 1) {
+          const chapters = splitChapters(text);
+          openBook(book.id);
+          toast(`已导入《${book.name}》，共 ${chapters.length} 章`);
+        }
+      } catch (err) {
+        console.error(err);
+        toast(`「${file.name}」导入失败：存储空间可能不足`);
+      }
+    }
+    renderShelf();
+    if (ok > 1) toast(`已导入 ${ok} 本书`);
+  }
+
+  /* ---------------- 朗读引擎 ---------------- */
+  let playToken = 0;
+  const NATURAL_RE = /(natural|neural|online|premium|enhanced|google|xiaoxiao|xiaoyi|yunxi|yunyang|yunxia|晓晓|晓伊|云希|云扬|云夏|晓涵|晓萱)/i;
+  function voiceScore(v) {
+    let s = 0;
+    if (/^zh[-_]CN/i.test(v.lang)) s += 100;
+    else if (/^zh/i.test(v.lang) || /cmn|Chinese/i.test(v.name)) s += 60;
+    if (NATURAL_RE.test(v.name)) s += 60;
+    if (/female|女/i.test(v.name)) s += 2;
+    return s;
+  }
+  function loadVoices() {
+    if (!ttsSupported) return;
+    const all = (synth.getVoices() || []).slice();
+    all.sort((a, b) => voiceScore(b) - voiceScore(a));
+    const zh = all.filter(v => /zh|cmn|Chinese/i.test(v.lang + " " + v.name));
+    voices = zh.length ? zh : all;
+    const sel = $("#voiceSelect");
+    if (!voices.length) { sel.innerHTML = '<option>系统默认音色</option>'; return; }
+    sel.innerHTML = voices.map(v => {
+      const natural = NATURAL_RE.test(v.name);
+      return `<option value="${escapeHtml(v.voiceURI)}">${natural ? "✨ " : ""}${escapeHtml(v.name)}</option>`;
+    }).join("");
+    const saved = state.settings.voiceURI;
+    if (saved && voices.some(v => v.voiceURI === saved)) sel.value = saved;
+    else {
+      const best = voices.find(v => NATURAL_RE.test(v.name) && /^zh/i.test(v.lang)) || voices[0];
+      if (best) sel.value = best.voiceURI;
+      state.settings.voiceURI = sel.value || "";
+    }
+    updateVoiceHint();
+  }
+  function updateVoiceHint() {
+    const hint = $("#voiceHint");
+    if (!hint) return;
+    const v = voices.find(x => x.voiceURI === state.settings.voiceURI);
+    hint.textContent = (v && NATURAL_RE.test(v.name))
+      ? "已选用自然音色，听感接近真人。"
+      : "当前是系统基础音色，机械感较强；换用 Edge 浏览器并选带 ✨ 的「晓晓」等音色，马上自然很多。";
+  }
+  if (ttsSupported) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+
+  function updatePlayer() {
+    const btn = $("#btnPlay");
+    btn.textContent = state.speaking && !state.paused ? "⏸" : "▶";
+    const total = state.chunks.length;
+    if (!total) {
+      $("#plText").textContent = currentBook() ? "本章无可朗读内容" : "选择一本书，点播放即可听书";
+      $("#plBar").style.width = "0%";
+      return;
+    }
+    const cur = Math.min(state.chunkIndex, total - 1);
+    const pct = Math.min(Math.round(((state.chunkIndex + 1) / total) * 100), 100);
+    const prefix = !state.speaking ? "就绪" : (state.paused ? "已暂停" : "正在朗读");
+    $("#plText").textContent = `${prefix} · 第 ${cur + 1}/${total} 句 · 本章 ${pct}%`;
+    $("#plBar").style.width = pct + "%";
+  }
+
+  function highlightChunk(scroll) {
+    const prev = $(".ck.hl");
+    if (prev) prev.classList.remove("hl");
+    const el = document.querySelector('.ck[data-i="' + state.chunkIndex + '"]');
+    if (!el) return;
+    el.classList.add("hl");
+    if (scroll !== false) {
+      const r = el.getBoundingClientRect();
+      const box = $("#reader").getBoundingClientRect();
+      if (r.top < box.top + 70 || r.bottom > box.bottom - 60)
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }
+
+  function speakStep(token) {
+    if (!ttsSupported) { toast("当前浏览器不支持语音朗读，建议用 Chrome / Edge"); return; }
+    if (token !== playToken || !state.speaking) return;
+    if (state.chunkIndex >= state.chunks.length) { onChapterEnd(token); return; }
+    const text = state.chunks[state.chunkIndex];
+    if (!text || !text.trim()) { state.chunkIndex++; speakStep(token); return; }
+
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "zh-CN";
+    u.rate = state.settings.rate;
+    u.pitch = 1;
+    const v = voices.find(v => v.voiceURI === state.settings.voiceURI);
+    if (v) u.voice = v;
+
+    let done = false;
+    const advance = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(watchdog);
+      if (token !== playToken || !state.speaking) return;
+      const pause = trailPause(state.chunks[state.chunkIndex]);
+      state.chunkIndex++;
+      highlightChunk();
+      updatePlayer();
+      saveProgress();
+      setTimeout(() => {
+        if (token !== playToken || !state.speaking) return;
+        if (state.paused) { state.resumeAfterPause = true; return; }
+        speakStep(token);
+      }, pause);
+    };
+
+    u.onend = advance;
+    u.onerror = (e) => {
+      const err = e && e.error;
+      if (err === "interrupted" || err === "canceled") { done = true; clearTimeout(watchdog); return; }
+      if (err === "not-allowed" || err === "synthesis-unavailable" ||
+          err === "language-unavailable" || err === "synthesis-failed") {
+        done = true;
+        clearTimeout(watchdog);
+        stopSpeaking();
+        toast("语音服务不可用：请确认系统已安装中文语音，并允许本页播放声音");
+        return;
+      }
+      advance();
+    };
+
+    const est = Math.max(2500, (text.length / (4.2 * state.settings.rate)) * 1000 + 2500);
+    const watchdog = setTimeout(() => {
+      if (!done && token === playToken && state.speaking && !state.paused) {
+        try { synth.cancel(); } catch (e) {}
+        advance();
+      }
+    }, est);
+
+    highlightChunk();
+    try { synth.speak(u); } catch (e) { advance(); }
+    updatePlayer();
+  }
+
+  function onChapterEnd(token) {
+    if (token !== playToken) return;
+    const hasNext = state.chapterIndex < state.chapters.length - 1;
+    if (!hasNext) {
+      state.speaking = false; state.paused = false;
+      updatePlayer();
+      const hl = $(".ck.hl");
+      if (hl) hl.classList.remove("hl");
+      toast("全书已读完");
+      return;
+    }
+    if (state.settings.autoNext === false) {
+      state.speaking = false; state.paused = false;
+      updatePlayer();
+      const hl2 = $(".ck.hl");
+      if (hl2) hl2.classList.remove("hl");
+      toast("本章读完，点播放继续下一章");
+      return;
+    }
+    state.speaking = true; state.paused = false;
+    state.chapterIndex++; state.chunkIndex = 0;
+    renderChapter();
+    $("#reader").scrollTop = 0;
+    saveProgress();
+    const nextTitle = state.chapters[state.chapterIndex] ? state.chapters[state.chapterIndex].title : "";
+    toast("已续读：" + nextTitle);
+    $("#plText").textContent = "正在衔接下一章：" + nextTitle;
+    try { synth.cancel(); } catch (e) {}
+    const startNext = (retry) => {
+      if (token !== playToken || !state.speaking) return;
+      if (synth.paused) { try { synth.resume(); } catch (e) {} }
+      if (synth.speaking || synth.pending) {
+        if (retry >= 3) { try { synth.cancel(); } catch (e) {} }
+        else { setTimeout(() => startNext(retry + 1), 220); return; }
+      }
+      speakStep(token);
+    };
+    setTimeout(() => startNext(0), 650);
+  }
+
+  function startSpeaking(fromIndex) {
+    if (!currentBook()) { toast("先从书架选一本书"); openShelf(); return; }
+    if (!state.chunks.length) { toast("本章没有可朗读的文字"); return; }
+    playToken++;
+    const token = playToken;
+    state.speaking = true; state.paused = false; state.resumeAfterPause = false;
+    if (typeof fromIndex === "number") state.chunkIndex = fromIndex;
+    if (state.chunkIndex >= state.chunks.length) {
+      if (state.chapterIndex < state.chapters.length - 1) {
+        state.chapterIndex++; state.chunkIndex = 0;
+        renderChapter();
+        $("#reader").scrollTop = 0;
+        saveProgress();
+      } else state.chunkIndex = 0;
+    }
+    try { synth.cancel(); } catch (e) {}
+    updatePlayer();
+    speakStep(token);
+  }
+
+  function togglePlay() {
+    if (!ttsSupported) { toast("当前浏览器不支持语音朗读，建议用 Chrome / Edge"); return; }
+    if (!state.speaking) { startSpeaking(); return; }
+    if (state.paused) {
+      state.paused = false;
+      try { synth.resume(); } catch (e) {}
+      if (state.resumeAfterPause) { state.resumeAfterPause = false; speakStep(playToken); }
+      updatePlayer();
+    } else {
+      state.paused = true;
+      synth.pause();
+      updatePlayer();
+    }
+  }
+
+  function stopSpeaking() {
+    playToken++;
+    state.speaking = false; state.paused = false; state.resumeAfterPause = false;
+    try { synth.cancel(); } catch (e) {}
+    const hl = $(".ck.hl");
+    if (hl) hl.classList.remove("hl");
+    updatePlayer();
+  }
+
+  function jumpChunk(delta) {
+    const target = Math.min(Math.max(state.chunkIndex + delta, 0), state.chunks.length - 1);
+    state.chunkIndex = target;
+    highlightChunk();
+    updatePlayer();
+    saveProgress();
+    if (state.speaking) {
+      playToken++;
+      const token = playToken;
+      state.paused = false;
+      try { synth.cancel(); } catch (e) {}
+      setTimeout(() => { if (token === playToken && state.speaking) speakStep(token); }, 60);
+    }
+  }
+
+  /* ---------------- 书架抽屉 ---------------- */
+  function openShelf() {
+    $("#shelf").classList.add("open");
+    if (window.innerWidth <= 860) $("#shelfMask").classList.add("open");
+  }
+  function closeShelf() {
+    if (window.innerWidth > 860) return;
+    $("#shelf").classList.remove("open");
+    $("#shelfMask").classList.remove("open");
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+  $("#btnUpload").addEventListener("click", () => $("#fileInput").click());
+  $("#fileInput").addEventListener("change", e => {
+    if (e.target.files && e.target.files.length) handleFiles(e.target.files);
+    e.target.value = "";
+  });
+  $("#btnShelf").addEventListener("click", () => {
+    if (window.innerWidth <= 860) {
+      $("#shelf").classList.toggle("open");
+      $("#shelfMask").classList.toggle("open");
+    } else {
+      $("#shelf").classList.toggle("open");
+      const shelf = $("#shelf");
+      shelf.style.display = shelf.style.display === "none" ? "flex" : "none";
+    }
+  });
+  $("#shelfMask").addEventListener("click", closeShelf);
+
+  $("#shelfList").addEventListener("click", async e => {
+    const delBtn = e.target.closest("[data-del]");
+    if (delBtn) {
+      e.stopPropagation();
+      const id = delBtn.dataset.del;
+      const book = state.books.find(b => b.id === id);
+      if (!book) return;
+      if (!confirm(`确定把《${book.name}》移出书架？`)) return;
+      await dbDel(id);
+      state.books = state.books.filter(b => b.id !== id);
+      if (state.currentId === id) {
+        stopSpeaking();
+        state.currentId = null;
+        state.chapters = [];
+        state.chunks = [];
+        renderEmpty();
+      }
+      renderShelf();
+      toast("已移除");
+      return;
+    }
+    const item = e.target.closest(".bk");
+    if (item) openBook(item.dataset.id);
+  });
+
+  $("#btnPlay").addEventListener("click", togglePlay);
+  $("#btnPrev").addEventListener("click", () => jumpChunk(-1));
+  $("#btnNext").addEventListener("click", () => jumpChunk(1));
+
+  $("#rateSelect").addEventListener("change", e => {
+    state.settings.rate = parseFloat(e.target.value);
+    saveSettings();
+    if (state.speaking) {
+      playToken++;
+      const token = playToken;
+      state.paused = false;
+      try { synth.cancel(); } catch (e) {}
+      setTimeout(() => { if (token === playToken && state.speaking) speakStep(token); }, 60);
+    }
+  });
+  $("#voiceSelect").addEventListener("change", e => {
+    state.settings.voiceURI = e.target.value;
+    saveSettings();
+    if (state.speaking) {
+      playToken++;
+      const token = playToken;
+      try { synth.cancel(); } catch (err) {}
+      setTimeout(() => { if (token === playToken && state.speaking) speakStep(token); }, 60);
+    }
+  });
+
+  $("#btnPrevCh").addEventListener("click", () => goChapter(state.chapterIndex - 1));
+  $("#btnNextCh").addEventListener("click", () => goChapter(state.chapterIndex + 1));
+  $("#chapterSelect").addEventListener("change", e => goChapter(parseInt(e.target.value, 10)));
+
+  $("#page").addEventListener("click", e => {
+    const ck = e.target.closest(".ck");
+    if (!ck) return;
+    const i = parseInt(ck.dataset.i, 10);
+    if (isNaN(i)) return;
+    startSpeaking(i);
+  });
+
+  let scrollTimer = null;
+  $("#reader").addEventListener("scroll", () => {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(saveProgress, 400);
+  });
+
+  $("#btnSetting").addEventListener("click", e => {
+    e.stopPropagation();
+    $("#settingPanel").classList.toggle("open");
+  });
+  document.addEventListener("click", e => {
+    const panel = $("#settingPanel");
+    if (panel.classList.contains("open") && !panel.contains(e.target) && e.target.id !== "btnSetting")
+      panel.classList.remove("open");
+  });
+  $("#themeSwatch").addEventListener("click", e => {
+    const b = e.target.closest(".sw");
+    if (!b) return;
+    state.settings.theme = b.dataset.theme;
+    applySettings(); saveSettings();
+  });
+  $("#fontSwatch").addEventListener("click", e => {
+    const b = e.target.closest(".sw");
+    if (!b) return;
+    state.settings.font = b.dataset.font;
+    applySettings(); saveSettings();
+  });
+  $("#btnTheme").addEventListener("click", () => {
+    const order = ["paper", "light", "dark"];
+    const i = order.indexOf(state.settings.theme);
+    state.settings.theme = order[(i + 1) % order.length];
+    applySettings(); saveSettings();
+  });
+  $("#autoNextSw").addEventListener("click", () => {
+    state.settings.autoNext = state.settings.autoNext === false;
+    applySettings(); saveSettings();
+    toast(state.settings.autoNext ? "已开启：本章读完自动续读" : "已关闭：本章读完停下");
+  });
+  $("#fsPlus").addEventListener("click", () => {
+    state.settings.fontSize = Math.min(state.settings.fontSize + 1, 30);
+    applySettings(); saveSettings();
+  });
+  $("#fsMinus").addEventListener("click", () => {
+    state.settings.fontSize = Math.max(state.settings.fontSize - 1, 13);
+    applySettings(); saveSettings();
+  });
+  $("#lhPlus").addEventListener("click", () => {
+    state.settings.lineHeight = Math.min(+(state.settings.lineHeight + 0.1).toFixed(1), 2.6);
+    applySettings(); saveSettings();
+  });
+  $("#lhMinus").addEventListener("click", () => {
+    state.settings.lineHeight = Math.max(+(state.settings.lineHeight - 0.1).toFixed(1), 1.3);
+    applySettings(); saveSettings();
+  });
+
+  // 快捷键
+  document.addEventListener("keydown", e => {
+    const tag = (e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "ArrowLeft") goChapter(state.chapterIndex - 1);
+    else if (e.key === "ArrowRight") goChapter(state.chapterIndex + 1);
+    else if (e.key === "Escape") {
+      $("#settingPanel").classList.remove("open");
+      closeShelf();
+      stopSpeaking();
+    }
+  });
+
+  // 桌面拖拽导入
+  ["dragover", "drop"].forEach(evt => document.addEventListener(evt, e => e.preventDefault()));
+  document.addEventListener("drop", e => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)
+      handleFiles(e.dataTransfer.files);
+  });
+  window.addEventListener("beforeunload", () => { try { synth.cancel(); } catch (e) {} });
+
+  /* ---------------- 初始化 ---------------- */
+  async function init() {
+    loadSettings();
+    renderEmpty();
+    try { state.books = await dbGetAll(); }
+    catch (e) { console.error(e); toast("本地存储不可用，导入功能可能受限"); }
+    renderShelf();
+    if (state.books.length) {
+      let last = null;
+      try { last = localStorage.getItem("qingdu.last"); } catch (e) {}
+      const target = state.books.find(b => b.id === last) ||
+        state.books.slice().sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0))[0];
+      if (target) openBook(target.id);
+    }
+    updatePlayer();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
