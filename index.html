@@ -213,6 +213,11 @@ select{font-family:inherit;}
   max-width:130px;padding:5px 6px;border-radius:8px;font-size:11.5px;
   background:transparent;color:var(--muted);border:1px solid var(--line);outline:none;
 }
+.panel select{
+  width:100%;padding:6px 8px;border-radius:8px;font-size:12px;
+  background:transparent;color:var(--text);border:1px solid var(--line);outline:none;
+  font-family:inherit;
+}
 
 /* ---------- 设置面板 ---------- */
 .panel{
@@ -341,6 +346,13 @@ select{font-family:inherit;}
           <button class="sw" data-font="sans">黑体</button>
         </div>
       </div>
+      <h4>朗读引擎</h4>
+      <div class="row">
+        <select id="engineSelect" title="朗读引擎">
+          <option value="system">系统音色（免安装）</option>
+          <option value="edge">Edge TTS · 真人音色（推荐）</option>
+        </select>
+      </div>
       <h4>朗读</h4>
       <div class="row" style="margin-bottom:8px">
         <span class="hint" id="voiceHint"></span>
@@ -391,7 +403,8 @@ select{font-family:inherit;}
     chunks: [], chunkIndex: 0, speaking: false, paused: false,
     settings: {
       fontSize: 18, lineHeight: 1.9, theme: "paper", font: "serif",
-      rate: 1, voiceURI: "", autoNext: true
+      rate: 1, voiceURI: "", autoNext: true,
+      engine: "system", edgeVoice: "zh-CN-XiaoxiaoNeural"
     }
   };
   const synth = window.speechSynthesis;
@@ -575,6 +588,8 @@ select{font-family:inherit;}
     $("#fsVal").textContent = s.fontSize;
     $("#lhVal").textContent = s.lineHeight.toFixed(1);
     $("#rateSelect").value = String(s.rate);
+    const es = $("#engineSelect");
+    if (es) es.value = s.engine === "edge" ? "edge" : "system";
     const sw = $("#autoNextSw");
     if (sw) sw.classList.toggle("on", s.autoNext !== false);
   }
@@ -803,12 +818,96 @@ select{font-family:inherit;}
   function updateVoiceHint() {
     const hint = $("#voiceHint");
     if (!hint) return;
+    if (state.settings.engine === "edge") {
+      hint.textContent = "Edge TTS · 微软真人音色。需保持本机 edge-tts.py 服务运行（127.0.0.1:8000）。";
+      return;
+    }
     const v = voices.find(x => x.voiceURI === state.settings.voiceURI);
     hint.textContent = (v && NATURAL_RE.test(v.name))
       ? "已选用自然音色，听感接近真人。"
-      : "当前是系统基础音色，机械感较强；换用 Edge 浏览器并选带 ✨ 的「晓晓」等音色，马上自然很多。";
+      : "当前是系统基础音色，机械感较强；可在上方「朗读引擎」切换 Edge TTS 获得真人音色。";
   }
-  if (ttsSupported) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+
+  /* ---------------- Edge TTS 本地服务引擎 ---------------- */
+  const EDGE_TTS_ENDPOINT = "http://127.0.0.1:8000/api/tts";
+  const EDGE_VOICES = [
+    ["zh-CN-XiaoxiaoNeural", "✨ 晓晓（女声·自然）"],
+    ["zh-CN-XiaoyiNeural", "晓伊（女声）"],
+    ["zh-CN-YunxiNeural", "✨ 云希（男声·自然）"],
+    ["zh-CN-YunyangNeural", "云扬（男声·播音）"],
+    ["zh-CN-YunjianNeural", "云健（男声·浑厚）"],
+    ["zh-CN-liaoning-XiaobeiNeural", "晓北（东北口音）"],
+    ["zh-HK-HiuMaanNeural", "曉曼（粤语）"],
+    ["zh-TW-HsiaoChenNeural", "曉臻（台湾腔）"]
+  ];
+  let curAudio = null;
+
+  function syncVoiceUI() {
+    const sel = $("#voiceSelect");
+    if (state.settings.engine === "edge") {
+      if (!EDGE_VOICES.some(x => x[0] === state.settings.edgeVoice))
+        state.settings.edgeVoice = EDGE_VOICES[0][0];
+      sel.innerHTML = EDGE_VOICES.map(([id, name]) =>
+        `<option value="${id}">${name}</option>`).join("");
+      sel.value = state.settings.edgeVoice;
+      updateVoiceHint();
+    } else {
+      loadVoices();  // 内部已调用 updateVoiceHint
+    }
+  }
+
+  function speakEdge(token, text) {
+    fetch(EDGE_TTS_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },  // 简单请求，避免预检
+      body: JSON.stringify({
+        text,
+        voice: state.settings.edgeVoice || "zh-CN-XiaoxiaoNeural",
+        rate: state.settings.rate
+      })
+    }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.blob();
+    }).then(blob => {
+      if (token !== playToken || !state.speaking) return;
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      curAudio = audio;
+      const cleanup = () => { URL.revokeObjectURL(url); if (curAudio === audio) curAudio = null; };
+      const advance = () => {
+        cleanup();
+        if (token !== playToken || !state.speaking) return;
+        const pause = trailPause(text);
+        state.chunkIndex++;
+        highlightChunk();
+        updatePlayer();
+        saveProgress();
+        setTimeout(() => {
+          if (token !== playToken || !state.speaking) return;
+          if (state.paused) { state.resumeAfterPause = true; return; }
+          speakStep(token);
+        }, pause);
+      };
+      audio.onended = advance;
+      audio.onerror = () => { cleanup(); stopSpeaking(); toast("Edge TTS 音频播放失败"); };
+      highlightChunk();
+      audio.play().catch(() => { cleanup(); stopSpeaking(); toast("无法播放：请先点击页面任意位置再按播放"); });
+      updatePlayer();
+    }).catch(() => {
+      if (token !== playToken || !state.speaking) return;
+      playToken++;
+      toast("连不上 Edge TTS 服务（127.0.0.1:8000），本次改用系统音色");
+      state.settings.engine = "system";
+      const es = $("#engineSelect");
+      if (es) es.value = "system";
+      saveSettings(); syncVoiceUI();
+      if (ttsSupported) { playToken = token; speakStep(token); }
+      else stopSpeaking();
+    });
+  }
+
+  if (ttsSupported) { synth.onvoiceschanged = () => { if (state.settings.engine !== "edge") loadVoices(); }; syncVoiceUI(); }
+  else syncVoiceUI();
 
   function updatePlayer() {
     const btn = $("#btnPlay");
@@ -841,11 +940,12 @@ select{font-family:inherit;}
   }
 
   function speakStep(token) {
-    if (!ttsSupported) { toast("当前浏览器不支持语音朗读，建议用 Chrome / Edge"); return; }
+    if (state.settings.engine !== "edge" && !ttsSupported) { toast("当前浏览器不支持语音朗读，建议用 Chrome / Edge"); return; }
     if (token !== playToken || !state.speaking) return;
     if (state.chunkIndex >= state.chunks.length) { onChapterEnd(token); return; }
     const text = state.chunks[state.chunkIndex];
     if (!text || !text.trim()) { state.chunkIndex++; speakStep(token); return; }
+    if (state.settings.engine === "edge") { speakEdge(token, text); return; }
 
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "zh-CN";
@@ -955,22 +1055,25 @@ select{font-family:inherit;}
         saveProgress();
       } else state.chunkIndex = 0;
     }
+    if (curAudio) { try { curAudio.pause(); } catch (e) {} curAudio = null; }
     try { synth.cancel(); } catch (e) {}
     updatePlayer();
     speakStep(token);
   }
 
   function togglePlay() {
-    if (!ttsSupported) { toast("当前浏览器不支持语音朗读，建议用 Chrome / Edge"); return; }
+    if (!ttsSupported && state.settings.engine !== "edge") { toast("当前浏览器不支持语音朗读，建议用 Chrome / Edge"); return; }
     if (!state.speaking) { startSpeaking(); return; }
     if (state.paused) {
       state.paused = false;
-      try { synth.resume(); } catch (e) {}
+      if (curAudio) { curAudio.play().catch(() => {}); }
+      else try { synth.resume(); } catch (e) {}
       if (state.resumeAfterPause) { state.resumeAfterPause = false; speakStep(playToken); }
       updatePlayer();
     } else {
       state.paused = true;
-      synth.pause();
+      if (curAudio) curAudio.pause();
+      else try { synth.pause(); } catch (e) {}
       updatePlayer();
     }
   }
@@ -978,6 +1081,7 @@ select{font-family:inherit;}
   function stopSpeaking() {
     playToken++;
     state.speaking = false; state.paused = false; state.resumeAfterPause = false;
+    if (curAudio) { try { curAudio.pause(); } catch (e) {} curAudio = null; }
     try { synth.cancel(); } catch (e) {}
     const hl = $(".ck.hl");
     if (hl) hl.classList.remove("hl");
@@ -994,6 +1098,7 @@ select{font-family:inherit;}
       playToken++;
       const token = playToken;
       state.paused = false;
+      if (curAudio) { try { curAudio.pause(); } catch (e2) {} curAudio = null; }
       try { synth.cancel(); } catch (e) {}
       setTimeout(() => { if (token === playToken && state.speaking) speakStep(token); }, 60);
     }
@@ -1064,18 +1169,37 @@ select{font-family:inherit;}
       playToken++;
       const token = playToken;
       state.paused = false;
+      if (curAudio) { try { curAudio.pause(); } catch (e2) {} curAudio = null; }
       try { synth.cancel(); } catch (e) {}
       setTimeout(() => { if (token === playToken && state.speaking) speakStep(token); }, 60);
     }
   });
   $("#voiceSelect").addEventListener("change", e => {
-    state.settings.voiceURI = e.target.value;
+    if (state.settings.engine === "edge") state.settings.edgeVoice = e.target.value;
+    else state.settings.voiceURI = e.target.value;
     saveSettings();
     if (state.speaking) {
       playToken++;
       const token = playToken;
+      if (curAudio) { try { curAudio.pause(); } catch (err2) {} curAudio = null; }
       try { synth.cancel(); } catch (err) {}
       setTimeout(() => { if (token === playToken && state.speaking) speakStep(token); }, 60);
+    }
+  });
+  $("#engineSelect").addEventListener("change", e => {
+    state.settings.engine = e.target.value === "edge" ? "edge" : "system";
+    saveSettings();
+    syncVoiceUI();
+    toast(state.settings.engine === "edge"
+      ? "已切换 Edge TTS 真人音色"
+      : "已切换系统音色");
+    if (state.speaking) {
+      playToken++;
+      const token = playToken;
+      state.paused = false;
+      if (curAudio) { try { curAudio.pause(); } catch (e2) {} curAudio = null; }
+      try { synth.cancel(); } catch (err) {}
+      setTimeout(() => { if (token === playToken && state.speaking) speakStep(token); }, 80);
     }
   });
 
