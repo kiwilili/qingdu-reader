@@ -650,6 +650,7 @@ select{font-family:inherit;}
     if (!book) return;
     const ch = state.chapters[state.chapterIndex];
     if (!ch) return;
+    if (typeof clearEdgeCache === "function") clearEdgeCache();
     const raw = book.text.slice(ch.start, ch.end);
     const paragraphs = raw.split("\n").map(s => s.replace(/^[\s　]+/, "").replace(/[\s　]+$/, "")).filter(Boolean);
 
@@ -842,6 +843,43 @@ select{font-family:inherit;}
   ];
   let curAudio = null;
 
+  /* 预取缓存：播放第 N 句时提前合成 N+1、N+2 句，消除句间延迟 */
+  const edgeCache = new Map();  // key: 章节|句序|音色|语速 -> Promise<Blob>
+  function edgeKey(idx) {
+    return state.chapterIndex + "|" + idx + "|" + state.settings.edgeVoice + "|" + state.settings.rate;
+  }
+  function fetchEdgeAudio(idx, text) {
+    const key = edgeKey(idx);
+    if (edgeCache.has(key)) return edgeCache.get(key);
+    const p = fetch(EDGE_TTS_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({
+        text, voice: state.settings.edgeVoice || "zh-CN-XiaoxiaoNeural",
+        rate: state.settings.rate
+      })
+    }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.blob();
+    });
+    edgeCache.set(key, p);
+    p.catch(() => edgeCache.delete(key));  // 失败不缓存，下次重试
+    if (edgeCache.size > 40) edgeCache.delete(edgeCache.keys().next().value);
+    return p;
+  }
+  function prefetchEdge() {
+    for (let off = 1; off <= 2; off++) {
+      const i = state.chunkIndex + off;
+      if (i >= state.chunks.length) break;
+      const t = state.chunks[i];
+      if (!t || !t.trim()) continue;
+      if (edgeCache.has(edgeKey(i))) continue;
+      fetchEdgeAudio(i, t).catch(() => {});
+      break;  // 只补最近的缺口，保证顺序
+    }
+  }
+  function clearEdgeCache() { edgeCache.clear(); }
+
   function syncVoiceUI() {
     const sel = $("#voiceSelect");
     if (state.settings.engine === "edge") {
@@ -857,18 +895,8 @@ select{font-family:inherit;}
   }
 
   function speakEdge(token, text) {
-    fetch(EDGE_TTS_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain" },  // 简单请求，避免预检
-      body: JSON.stringify({
-        text,
-        voice: state.settings.edgeVoice || "zh-CN-XiaoxiaoNeural",
-        rate: state.settings.rate
-      })
-    }).then(r => {
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.blob();
-    }).then(blob => {
+    prefetchEdge();
+    fetchEdgeAudio(state.chunkIndex, text).then(blob => {
       if (token !== playToken || !state.speaking) return;
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
@@ -879,6 +907,7 @@ select{font-family:inherit;}
         if (token !== playToken || !state.speaking) return;
         const pause = trailPause(text);
         state.chunkIndex++;
+        prefetchEdge();
         highlightChunk();
         updatePlayer();
         saveProgress();
@@ -1165,6 +1194,7 @@ select{font-family:inherit;}
   $("#rateSelect").addEventListener("change", e => {
     state.settings.rate = parseFloat(e.target.value);
     saveSettings();
+    clearEdgeCache();
     if (state.speaking) {
       playToken++;
       const token = playToken;
@@ -1178,6 +1208,7 @@ select{font-family:inherit;}
     if (state.settings.engine === "edge") state.settings.edgeVoice = e.target.value;
     else state.settings.voiceURI = e.target.value;
     saveSettings();
+    clearEdgeCache();
     if (state.speaking) {
       playToken++;
       const token = playToken;
@@ -1189,6 +1220,7 @@ select{font-family:inherit;}
   $("#engineSelect").addEventListener("change", e => {
     state.settings.engine = e.target.value === "edge" ? "edge" : "system";
     saveSettings();
+    clearEdgeCache();
     syncVoiceUI();
     toast(state.settings.engine === "edge"
       ? "已切换 Edge TTS 真人音色"
