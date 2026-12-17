@@ -819,7 +819,7 @@ select{font-family:inherit;}
     const hint = $("#voiceHint");
     if (!hint) return;
     if (state.settings.engine === "edge") {
-      hint.textContent = "Edge TTS · 微软真人音色。需保持本机 edge-tts.py 服务运行（127.0.0.1:8000）。";
+      hint.textContent = "Edge TTS · 微软真人音色。需保持本机 edge-tts.py 服务运行（127.0.0.1:8100）。";
       return;
     }
     const v = voices.find(x => x.voiceURI === state.settings.voiceURI);
@@ -829,7 +829,7 @@ select{font-family:inherit;}
   }
 
   /* ---------------- Edge TTS 本地服务引擎 ---------------- */
-  const EDGE_TTS_ENDPOINT = "http://127.0.0.1:8000/api/tts";
+  const EDGE_TTS_ENDPOINT = "http://127.0.0.1:8100/api/tts";
   const EDGE_VOICES = [
     ["zh-CN-XiaoxiaoNeural", "✨ 晓晓（女声·自然）"],
     ["zh-CN-XiaoyiNeural", "晓伊（女声）"],
@@ -896,7 +896,7 @@ select{font-family:inherit;}
     }).catch(() => {
       if (token !== playToken || !state.speaking) return;
       playToken++;
-      toast("连不上 Edge TTS 服务（127.0.0.1:8000），本次改用系统音色");
+      toast("连不上 Edge TTS 服务（127.0.0.1:8100），本次改用系统音色");
       state.settings.engine = "system";
       const es = $("#engineSelect");
       if (es) es.value = "system";

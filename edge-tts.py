@@ -1,6 +1,8 @@
 from flask import Flask, request, Response
-import edge_tts, asyncio
+import edge_tts, asyncio, os
 app = Flask(__name__)
+
+PORT = int(os.environ.get("TTS_PORT") or 8100)  # 可用环境变量 TTS_PORT 覆盖
 
 def _r(body, status=200, mime="audio/mpeg"):
     r = Response(body, status=status, mimetype=mime)
@@ -29,4 +31,4 @@ async def _gen(text, voice, rate):
         if c["type"] == "audio": out += c["data"]
     return out
 
-app.run("127.0.0.1", 8000)
+app.run("127.0.0.1", PORT)
